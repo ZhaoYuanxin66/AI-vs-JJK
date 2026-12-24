@@ -19,6 +19,8 @@ export class GameRenderer {
     this.afterimages = [];
     this.seenEffectIds = new Set();
     this.lastRenderTime = 0;
+    this.vsIntroStart = -1;
+    this.vsIntroActive = false;
     this.preloadPortraits();
   }
 
@@ -141,11 +143,172 @@ export class GameRenderer {
     }
     ctx.restore();
 
-    // 屏幕空间叠层：领域背景特效、领域对撞、大招横幅
-    if (state && state.domain) this.drawDomainBackground(ctx, state.domain, localTime);
-    if (state && state.clash) this.drawDomainClash(ctx, state.clash, localTime);
-    if (state && state.banner) this.drawBanner(ctx, state.banner);
+    // 屏幕空间叠层：领域背景特效、领域对撞、大招横幅、开局对角冲撞 VS 动画
+    if (state && state.phase === 'intro' && state.round === 1 && state.fighters?.length >= 2) {
+      if (!this.vsIntroActive) {
+        this.vsIntroActive = true;
+        this.vsIntroStart = localTime;
+      }
+      this.drawVsIntro(ctx, state, Math.max(0, localTime - this.vsIntroStart));
+    } else {
+      this.vsIntroActive = false;
+      if (state && state.domain) this.drawDomainBackground(ctx, state.domain, localTime);
+      if (state && state.clash) this.drawDomainClash(ctx, state.clash, localTime);
+      if (state && state.banner) this.drawBanner(ctx, state.banner);
+    }
 
+    ctx.restore();
+  }
+
+  // ==================== 开局双对角高速冲撞 VS 登场动画 ====================
+  drawVsIntro(ctx, state, elapsed) {
+    const f1 = state.fighters[0];
+    const f2 = state.fighters[1];
+    const charColors = {
+      deepseek: { main: '#38bdf8', bg1: '#051933', bg2: '#0b2c5c', tag: 'AI 娘 · 大肥鱼' },
+      gemini: { main: '#c084fc', bg1: '#190b38', bg2: '#31125e', tag: 'AI 娘 · 哈基米' },
+      chatgpt: { main: '#10b981', bg1: '#041f18', bg2: '#083a2c', tag: 'AI 娘 · 白龙前辈' },
+      gojo: { main: '#60a5fa', bg1: '#081833', bg2: '#132854', tag: '现代最强' },
+      sukuna: { main: '#ef4444', bg1: '#2a060b', bg2: '#4b0812', tag: f2.isBoss ? '6000 HP · 十影 BOSS' : '诅咒之王' },
+      yuji: { main: '#f43f5e', bg1: '#2a0714', bg2: '#4f0c24', tag: '受黑闪眷顾的少年' },
+    };
+    const c1 = charColors[f1.charId] || charColors.deepseek;
+    const c2 = charColors[f2.charId] || charColors.sukuna;
+    const p1Img = this.portraits[f1.charId];
+    const p2Img = this.portraits[f2.charId];
+
+    const collideT = 0.30;
+    const endT = 1.48;
+    const isHit = elapsed >= collideT;
+    const after = Math.max(0, elapsed - collideT);
+    const fadeOut = elapsed > 1.24 ? Math.max(0, 1 - (elapsed - 1.24) / (endT - 1.24)) : 1;
+
+    // 碰撞瞬间震屏
+    let sx = 0;
+    let sy = 0;
+    if (isHit && after < 0.32) {
+      const mag = 22 * Math.pow(1 - after / 0.32, 1.8);
+      sx = mag * Math.sin(elapsed * 95);
+      sy = mag * Math.cos(elapsed * 110);
+    }
+
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * Math.max(0, x)));
+    const entryU = isHit ? 1 : Math.pow(Math.max(0, elapsed / collideT), 1.65);
+    const lx = -(1 - entryU) * VIEW_W * 0.86;
+    const ly = -(1 - entryU) * VIEW_H * 0.65;
+    const rx = (1 - entryU) * VIEW_W * 0.86;
+    const ry = (1 - entryU) * VIEW_H * 0.65;
+
+    const topX = VIEW_W * 0.56;
+    const botX = VIEW_W * 0.44;
+
+    const drawCover = (img, x, y, w, h) => {
+      if (!img || !img.complete || img.naturalWidth === 0) return;
+      const ir = img.naturalWidth / img.naturalHeight;
+      const tr = w / h;
+      let dw, dh;
+      if (ir > tr) { dh = h * 1.04; dw = dh * ir; }
+      else { dw = w * 1.04; dh = dw / ir; }
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) * 0.2, dw, dh);
+    };
+
+    ctx.save();
+    ctx.globalAlpha = fadeOut;
+    ctx.fillStyle = '#06030d';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.translate(sx, sy);
+
+    // 左侧对角切块（P1）
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(topX, 0); ctx.lineTo(botX, VIEW_H); ctx.lineTo(0, VIEW_H); ctx.closePath();
+    ctx.clip();
+    const lg = ctx.createLinearGradient(0, 0, VIEW_W * 0.6, VIEW_H);
+    lg.addColorStop(0, c1.bg1); lg.addColorStop(1, c1.bg2);
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    drawCover(p1Img, 16, -10, VIEW_W * 0.54, VIEW_H + 20);
+    const lStrip = ctx.createLinearGradient(0, VIEW_H * 0.62, 0, VIEW_H);
+    lStrip.addColorStop(0, 'transparent'); lStrip.addColorStop(1, 'rgba(6,3,15,0.86)');
+    ctx.fillStyle = lStrip; ctx.fillRect(0, VIEW_H * 0.58, VIEW_W * 0.62, VIEW_H * 0.42);
+    ctx.strokeStyle = c1.main; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(topX, 0); ctx.lineTo(botX, VIEW_H); ctx.stroke();
+    ctx.restore();
+
+    // 右侧对角切块（P2）
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.beginPath();
+    ctx.moveTo(topX, 0); ctx.lineTo(VIEW_W, 0); ctx.lineTo(VIEW_W, VIEW_H); ctx.lineTo(botX, VIEW_H); ctx.closePath();
+    ctx.clip();
+    const rg = ctx.createLinearGradient(VIEW_W * 0.4, 0, VIEW_W, VIEW_H);
+    rg.addColorStop(0, c2.bg1); rg.addColorStop(1, c2.bg2);
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    drawCover(p2Img, VIEW_W * 0.42, -10, VIEW_W * 0.58, VIEW_H + 20);
+    const rStrip = ctx.createLinearGradient(0, VIEW_H * 0.62, 0, VIEW_H);
+    rStrip.addColorStop(0, 'transparent'); rStrip.addColorStop(1, 'rgba(6,3,15,0.86)');
+    ctx.fillStyle = rStrip; ctx.fillRect(VIEW_W * 0.38, VIEW_H * 0.58, VIEW_W * 0.62, VIEW_H * 0.42);
+    ctx.strokeStyle = c2.main; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(topX, 0); ctx.lineTo(botX, VIEW_H); ctx.stroke();
+    ctx.restore();
+
+    if (isHit) {
+      // 中心金色电弧裂纹
+      this.drawLightningBolt(ctx, topX, -10, botX, VIEW_H + 10, 9, '#fde047', '#ffffff');
+
+      // 姓名动态滑入
+      const tu = easeOutExpo(after / 0.22);
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.translate(44 - (1 - tu) * 240, VIEW_H - 52);
+      ctx.font = '900 22px "Microsoft YaHei", sans-serif';
+      ctx.fillStyle = c1.main;
+      ctx.fillText(c1.tag, 0, -64);
+      ctx.font = '900 58px "Microsoft YaHei", sans-serif';
+      ctx.lineWidth = 9; ctx.strokeStyle = '#06030d';
+      ctx.strokeText(f1.name, 0, 0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(f1.name, 0, 0);
+      ctx.restore();
+
+      ctx.save();
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.translate(VIEW_W - 44 + (1 - tu) * 240, VIEW_H - 52);
+      ctx.font = '900 22px "Microsoft YaHei", sans-serif';
+      ctx.fillStyle = c2.main;
+      ctx.fillText(f2.isBoss ? '6000 HP · 十影 BOSS' : c2.tag, 0, -64);
+      ctx.font = '900 58px "Microsoft YaHei", sans-serif';
+      ctx.lineWidth = 9; ctx.strokeStyle = '#06030d';
+      ctx.strokeText(f2.name, 0, 0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(f2.name, 0, 0);
+      ctx.restore();
+
+      // 中央 VS 徽章砸屏
+      const vsScale = 2.8 - 1.8 * easeOutExpo(after / 0.16);
+      ctx.save();
+      ctx.translate(VIEW_W / 2, VIEW_H / 2);
+      ctx.scale(vsScale, vsScale);
+      ctx.transform(1, 0, -0.15, 1, 0, 0);
+      ctx.fillStyle = '#fde047';
+      ctx.shadowBlur = 34; ctx.shadowColor = '#f97316';
+      ctx.beginPath(); ctx.roundRect(-84, -48, 168, 96, 14); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6; ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.font = '900 72px "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#0b0618';
+      ctx.fillText('VS', 0, 3);
+      ctx.restore();
+
+      // 撞击白闪
+      if (after < 0.11) {
+        ctx.fillStyle = `rgba(255,255,255,${(1 - after / 0.11) * 0.88})`;
+        ctx.fillRect(-30, -30, VIEW_W + 60, VIEW_H + 60);
+      }
+    }
     ctx.restore();
   }
 
