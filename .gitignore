@@ -1,5 +1,8 @@
 node_modules/
 tools/
+video/
+promo/
+参考图/
 *.log
 .DS_Store
 Thumbs.db
