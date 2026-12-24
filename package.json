@@ -1,0 +1,13 @@
+{
+  "name": "ai-vs-sukuna-pvp",
+  "version": "1.0.0",
+  "description": "《我打宿傩？× AI模型娘大乱斗》双人联机 2D 横版格斗小游戏",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}
