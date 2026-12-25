@@ -11,6 +11,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const REFS_DIR = path.join(ROOT_DIR, '参考图');
+const RIG_CONFIGS_FILE = path.join(PUBLIC_DIR, 'js', 'rigConfigs.js');
+const RIG_REQUIRED_IDS = ['deepseek', 'gemini', 'chatgpt', 'gojo', 'sukuna', 'yuji'];
 const PORT = Number(process.env.PORT || 3000);
 const TUNNEL_FILE = path.join(ROOT_DIR, 'tools', 'tunnel-url.txt');
 
@@ -83,6 +86,98 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/characters') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(CHARACTERS));
+    return;
+  }
+
+  // 骨骼调试台：读取当前 rigConfigs.js（动态 import 防缓存）
+  if (url.pathname === '/api/rig-configs' && req.method === 'GET') {
+    const fileUrl = `file://${RIG_CONFIGS_FILE.replace(/\\/g, '/')}?t=${Date.now()}`;
+    import(fileUrl)
+      .then((mod) => {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ configs: mod.RIG_CONFIGS, meta: mod.RIG_META }));
+      })
+      .catch((err) => {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      });
+    return;
+  }
+
+  // 骨骼调试台：保存配置回 public/js/rigConfigs.js（限制请求体 <= 256KB）
+  if (url.pathname === '/api/rig-configs' && req.method === 'POST') {
+    const chunks = [];
+    let totalBytes = 0;
+    let aborted = false;
+    req.on('data', (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > 256 * 1024) {
+        aborted = true;
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+        const nextConfigs = body && body.configs;
+        if (!nextConfigs || typeof nextConfigs !== 'object') {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Missing configs object' }));
+          return;
+        }
+        for (const id of RIG_REQUIRED_IDS) {
+          if (!nextConfigs[id] || typeof nextConfigs[id] !== 'object') {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: `Missing character config: ${id}` }));
+            return;
+          }
+        }
+        const currentSrc = fs.readFileSync(RIG_CONFIGS_FILE, 'utf-8');
+        const marker = 'export const RIG_CONFIGS = ';
+        const idx = currentSrc.indexOf(marker);
+        if (idx === -1) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Cannot locate RIG_CONFIGS marker' }));
+          return;
+        }
+        const header = currentSrc.slice(0, idx);
+        const formatted = JSON.stringify(nextConfigs, null, 2);
+        const updatedSrc = `${header}${marker}${formatted};\n`;
+        fs.writeFileSync(RIG_CONFIGS_FILE, updatedSrc, 'utf-8');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // 只读映射 参考图/ 目录供 Rig Lab 特写模式原图对照（防目录穿越）
+  if (url.pathname.startsWith('/refs/')) {
+    const rel = decodeURIComponent(url.pathname.slice('/refs/'.length));
+    const fullRefPath = path.resolve(REFS_DIR, rel);
+    if (!fullRefPath.startsWith(REFS_DIR + path.sep)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    fs.readFile(fullRefPath, (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(fullRefPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      res.end(data);
+    });
     return;
   }
 

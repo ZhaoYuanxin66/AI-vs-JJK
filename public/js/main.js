@@ -339,10 +339,15 @@ function updateBattleHUD(state) {
     const winIdx = state.winnerIdx >= 0 ? state.winnerIdx : 0;
     const winner = state.fighters[winIdx];
     const winCh = charMap[winner.charId];
-    $('result-tag').textContent = winIdx === myIdx ? 'VICTORY' : 'DEFEAT';
-    $('result-portrait').src = winCh?.portrait || '';
-    $('result-title').textContent = `${winner.name} 获胜！`;
-    $('result-quote').textContent = winIdx === myIdx ? `「${winCh?.quotes.win}」` : `「${charMap[me.charId]?.quotes.lose}」`;
+    const myCh = charMap[me.charId];
+    const isWin = winIdx === myIdx;
+    const tagEl = $('result-tag');
+    tagEl.textContent = isWin ? 'VICTORY · 胜利！' : 'DEFEAT · 惜败';
+    tagEl.classList.toggle('is-win', isWin);
+    tagEl.classList.toggle('is-lose', !isWin);
+    $('result-portrait').src = (isWin ? winCh : myCh)?.portrait || '';
+    $('result-title').textContent = isWin ? `${me.name} 获胜！` : `惜败于 ${winner.name}`;
+    $('result-quote').textContent = isWin ? `「${winCh?.quotes.win}」` : `「${myCh?.quotes.lose}」`;
     overlay.classList.remove('hidden');
   } else {
     overlay.classList.add('hidden');

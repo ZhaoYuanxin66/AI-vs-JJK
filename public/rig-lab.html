@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='24' font-size='24'>🦴</text></svg>" />
+  <title>骨骼拼接与动画审核台 · Rig Lab</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #181b25;
+      --panel-2: #222634;
+      --border: #2e3447;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 13px; overflow: hidden;
+    }
+    .app {
+      display: flex; flex-direction: column; height: 100vh;
+    }
+    .toolbar {
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      padding: 6px 10px; display: flex; flex-direction: column; gap: 6px;
+      flex-shrink: 0; z-index: 10;
+    }
+    .tb-row {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+    }
+    .brand {
+      font-weight: 800; color: var(--accent); margin-right: 6px;
+      letter-spacing: 0.3px; display: flex; align-items: center; gap: 6px;
+    }
+    .brand a {
+      color: var(--muted); font-weight: 400; font-size: 12px; text-decoration: none;
+      border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px;
+    }
+    .brand a:hover { color: var(--text); border-color: var(--accent); }
+    .group {
+      display: flex; align-items: center; gap: 3px;
+      background: var(--panel-2); padding: 2px; border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .group-label {
+      color: var(--muted); font-size: 11px; padding: 0 5px; user-select: none;
+    }
+    button, select {
+      background: transparent; color: var(--text); border: 1px solid transparent;
+      border-radius: 4px; padding: 3px 7px; font-size: 12px; cursor: pointer;
+      font-family: inherit; transition: 0.12s;
+    }
+    button:hover { background: rgba(255,255,255,0.08); }
+    button.active {
+      background: var(--accent); color: #08121e; font-weight: 700;
+    }
+    button.btn-primary {
+      background: var(--ok); color: #05200e; font-weight: 700;
+    }
+    button.btn-primary:hover { filter: brightness(1.08); }
+    button.btn-outline {
+      border-color: var(--border); background: var(--panel-2);
+    }
+    button.btn-outline.active {
+      border-color: var(--accent); background: rgba(56,189,248,0.18); color: var(--accent);
+    }
+    .layer-btn.off { opacity: 0.38; text-decoration: line-through; }
+    .scrubber {
+      width: 110px; accent-color: var(--accent); cursor: pointer;
+    }
+    .spacer { flex: 1; }
+    .toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: #14532d; color: #dcfce7; border: 1px solid #22c55e;
+      padding: 6px 14px; border-radius: 8px; font-weight: 700;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 99;
+    }
+    .toast.show { opacity: 1; }
+    .toast.err { background: #7f1d1d; border-color: #ef4444; color: #fee2e2; }
+
+    .workspace {
+      flex: 1; display: flex; min-height: 0; position: relative;
+    }
+    .stage-wrap {
+      flex: 1; position: relative; overflow: hidden; min-width: 0;
+      background: #2b303a;
+    }
+    canvas#stage {
+      display: block; width: 100%; height: 100%; cursor: grab;
+    }
+    canvas#stage:active { cursor: grabbing; }
+    .stage-hint {
+      position: absolute; bottom: 8px; left: 10px;
+      background: rgba(15,17,23,0.72); color: #cbd5e1;
+      padding: 3px 8px; border-radius: 5px; font-size: 11px; pointer-events: none;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+
+    /* 3x 特写模式右侧原图对照栏 */
+    .ref-panel {
+      width: 340px; flex-shrink: 0; background: var(--panel);
+      border-left: 1px solid var(--border); overflow-y: auto; padding: 10px;
+      display: none; flex-direction: column; gap: 10px;
+    }
+    .ref-panel.open { display: flex; }
+    .ref-card {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px;
+    }
+    .ref-card h4 {
+      margin: 0 0 6px 0; font-size: 12px; color: var(--accent);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .ref-card img {
+      width: 100%; border-radius: 5px; display: block;
+      background: repeating-conic-gradient(#374151 0% 25%, #272e3a 0% 50%) 0 / 12px 12px;
+    }
+    .parts-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    }
+    .part-tile {
+      background: repeating-conic-gradient(#374151 0% 25%, #272e3a 0% 50%) 0 / 10px 10px;
+      border: 1px solid var(--border); border-radius: 5px; padding: 4px; text-align: center;
+    }
+    .part-tile img {
+      width: 100%; height: 68px; object-fit: contain; background: transparent;
+    }
+    .part-tile span {
+      display: block; font-size: 10px; color: var(--muted); margin-top: 2px;
+    }
+
+    /* 可折叠右侧参数微调抽屉 */
+    .drawer {
+      width: 330px; flex-shrink: 0; background: var(--panel);
+      border-left: 1px solid var(--border); display: none; flex-direction: column;
+      min-height: 0;
+    }
+    .drawer.open { display: flex; }
+    .drawer-head {
+      padding: 8px 10px; border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .drawer-head-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .drawer-body {
+      flex: 1; overflow-y: auto; padding: 8px 10px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .part-section {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 7px; padding: 7px 8px;
+    }
+    .part-section summary {
+      cursor: pointer; font-weight: 700; color: var(--accent-2);
+      list-style: none; display: flex; justify-content: space-between;
+    }
+    .param-row {
+      display: grid; grid-template-columns: 62px 1fr 56px; gap: 6px;
+      align-items: center; margin-top: 5px; font-size: 11px;
+    }
+    .param-row label { color: var(--muted); font-family: Consolas, monospace; }
+    .param-row input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
+    .param-row input[type="number"] {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 4px;
+      padding: 2px 4px; font-size: 11px; font-family: Consolas, monospace;
+    }
+    .param-check {
+      display: flex; align-items: center; gap: 6px; margin-top: 5px;
+      font-size: 11px; color: var(--muted);
+    }
+    .drawer-foot {
+      padding: 8px 10px; border-top: 1px solid var(--border);
+      display: flex; gap: 6px; flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar">
+      <div class="tb-row">
+        <div class="brand">
+          <span>🦴 Rig Lab</span>
+          <a href="/" title="返回游戏大厅">← 返回游戏</a>
+        </div>
+
+        <div class="group" id="view-group">
+          <span class="group-label">视图</span>
+          <button data-view="lineup" class="active">一字横排 (6人)</button>
+          <button data-view="grid">2×3 放大网格</button>
+          <button data-view="closeup">3x 特写+原图</button>
+        </div>
+
+        <div class="group" id="char-select-group" style="display:none;">
+          <span class="group-label">角色</span>
+          <select id="closeup-char-select"></select>
+        </div>
+
+        <div class="group" id="bg-group">
+          <span class="group-label">底色</span>
+          <button data-bg="checker" class="active">中灰网格</button>
+          <button data-bg="stage">舞台暗紫</button>
+          <button data-bg="light">浅亮底</button>
+        </div>
+
+        <div class="group">
+          <button id="btn-flip" class="btn-outline" title="翻转所有角色朝向">朝右 →</button>
+          <button id="btn-reset-view" class="btn-outline" title="重置缩放和平移">重置视角</button>
+        </div>
+
+        <div class="spacer"></div>
+        <button id="btn-toggle-drawer" class="btn-outline">⚙ 展开参数微调</button>
+      </div>
+
+      <div class="tb-row">
+        <div class="group" id="action-group">
+          <span class="group-label">动作</span>
+          <button data-action="bind" class="active">纯静态(Bind)</button>
+          <button data-action="idle">待机</button>
+          <button data-action="run">奔跑</button>
+          <button data-action="jump_up">起跳↑</button>
+          <button data-action="jump_fall">下落↓</button>
+          <button data-action="atk1">普攻1</button>
+          <button data-action="atk2">普攻2</button>
+          <button data-action="atk3">普攻3</button>
+          <button data-action="combo">三连循环</button>
+          <button data-action="cast">施法</button>
+          <button data-action="domain">领域</button>
+          <button data-action="dash">冲刺</button>
+          <button data-action="block">格挡</button>
+          <button data-action="hit">受击</button>
+          <button data-action="knockdown">倒地</button>
+        </div>
+
+        <div class="group">
+          <button id="btn-play" class="btn-outline active">⏸ 暂停</button>
+          <select id="speed-select" title="播放倍速">
+            <option value="0.1">0.1x</option>
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1.0x</option>
+          </select>
+          <input type="range" id="scrubber" class="scrubber" min="0" max="1" step="0.005" value="0" title="逐帧拖动时间进度" />
+          <span id="time-readout" style="font-family:Consolas,monospace;font-size:11px;color:var(--muted);min-width:34px;text-align:right;">0.00</span>
+        </div>
+      </div>
+
+      <div class="tb-row">
+        <div class="group" id="diag-group">
+          <span class="group-label">辅助线</span>
+          <button id="tog-ruler" class="btn-outline active">地面线&标尺</button>
+          <button id="tog-hitbox" class="btn-outline">56×92碰撞盒</button>
+          <button id="tog-pivots" class="btn-outline">关节枢轴红点</button>
+          <button id="tog-bounds" class="btn-outline">部件包围框</button>
+        </div>
+
+        <div class="group" id="layer-group">
+          <span class="group-label">图层</span>
+          <button class="layer-btn" data-layer="tail">尾/光环</button>
+          <button class="layer-btn" data-layer="backHair">后发</button>
+          <button class="layer-btn" data-layer="farArm">远手</button>
+          <button class="layer-btn" data-layer="farLeg">远腿</button>
+          <button class="layer-btn" data-layer="nearLeg">近腿</button>
+          <button class="layer-btn" data-layer="body">躯干</button>
+          <button class="layer-btn" data-layer="headFront">前头</button>
+          <button class="layer-btn" data-layer="nearArm">近手</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <div class="stage-wrap">
+        <canvas id="stage"></canvas>
+        <div class="stage-hint" id="stage-hint">滚轮缩放 · 拖拽平移 · 点击任意角色进入 3x 特写对照</div>
+      </div>
+
+      <aside class="ref-panel" id="ref-panel">
+        <div class="ref-card">
+          <h4><span>立绘对照</span><span id="ref-char-label"></span></h4>
+          <img id="ref-portrait" alt="立绘" />
+        </div>
+        <div class="ref-card">
+          <h4><span>原始拆件图（参考图）</span></h4>
+          <img id="ref-sheet" alt="原始拆件图" />
+        </div>
+        <div class="ref-card">
+          <h4><span>当前 6 张提取部件 PNG</span></h4>
+          <div class="parts-grid" id="ref-parts-grid"></div>
+        </div>
+      </aside>
+
+      <aside class="drawer" id="drawer">
+        <div class="drawer-head">
+          <div class="drawer-head-row">
+            <strong>参数微调（实时同步局内）</strong>
+            <select id="edit-char-select"></select>
+          </div>
+          <div style="font-size:11px;color:var(--muted);">
+            单位：px / 弧度 / 归一化锚点 [0..1]；点击保存写回 <code>rigConfigs.js</code>
+          </div>
+        </div>
+        <div class="drawer-body" id="drawer-body"></div>
+        <div class="drawer-foot">
+          <button id="btn-save" class="btn-primary" style="flex:1;">💾 保存到 rigConfigs.js</button>
+          <button id="btn-copy" class="btn-outline">复制JSON</button>
+          <button id="btn-revert" class="btn-outline">还原</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="/js/rigLab.js"></script>
+</body>
+</html>

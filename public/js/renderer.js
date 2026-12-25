@@ -1,5 +1,7 @@
 // 60fps Canvas 2D 渲染引擎 v2
 // 贴近大肥鱼三视图的 2 头身二次元 Q 版骨骼小人 + 4 种动态表情 + 赛璐璐描边 + 反压制特效
+import { createRigCache, isRigReady as checkRigReady, drawRiggedCharacter } from './rigSystem.js';
+
 const ARENA_W = 2000;
 const ARENA_H = 720;
 const VIEW_W = 1280;
@@ -11,6 +13,7 @@ export class GameRenderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.portraits = {};
+    this.rigs = {};
     this.camX = ARENA_W / 2;
     this.camY = 390;
     this.zoom = 0.85;
@@ -22,6 +25,15 @@ export class GameRenderer {
     this.vsIntroStart = -1;
     this.vsIntroActive = false;
     this.preloadPortraits();
+    this.preloadRigs();
+  }
+
+  preloadRigs() {
+    this.rigs = createRigCache();
+  }
+
+  isRigReady(charId) {
+    return checkRigReady(this.rigs, charId);
   }
 
   preloadPortraits() {
@@ -66,7 +78,19 @@ export class GameRenderer {
   }
 
   render(state, localTime) {
+    // 高分屏 DPR 自适应（如 2x 物理分辨率 2560x1440），彻底消除缩放模糊
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(VIEW_W * dpr);
+    const targetH = Math.round(VIEW_H * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
     const ctx = this.ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.save();
 
     // 更新双人动态缩放跟随镜头
@@ -809,19 +833,25 @@ export class GameRenderer {
       ctx.globalAlpha = 0.58;
     }
 
-    const bob = f.state === 'run' ? Math.abs(Math.sin(t * 14)) * -9 : Math.sin(t * 4.5 + f.idx) * 2.8;
-    const tilt = f.knockdown
-      ? -f.facing * 1.42
-      : f.state === 'run'
-      ? f.facing * 0.09
-      : f.state === 'hit'
-      ? -f.facing * 0.25
-      : f.state === 'dash'
-      ? f.facing * 0.28
-      : 0;
+    const useRig = this.isRigReady(f.charId);
+    if (useRig) {
+      // 骨骼角色由 rigSystem 统一驱动根部起伏、倾角与倒地旋转，避免双重叠加
+      ctx.translate(f.x, f.y);
+    } else {
+      const bob = f.state === 'run' ? Math.abs(Math.sin(t * 14)) * -9 : Math.sin(t * 4.5 + f.idx) * 2.8;
+      const tilt = f.knockdown
+        ? -f.facing * 1.42
+        : f.state === 'run'
+        ? f.facing * 0.09
+        : f.state === 'hit'
+        ? -f.facing * 0.25
+        : f.state === 'dash'
+        ? f.facing * 0.28
+        : 0;
 
-    ctx.translate(f.x, f.y + (f.knockdown ? -14 : bob));
-    ctx.rotate(tilt);
+      ctx.translate(f.x, f.y + (f.knockdown ? -14 : bob));
+      ctx.rotate(tilt);
+    }
 
     // buff/护盾光环
     if (f.shielded || f.buffed) {
@@ -837,7 +867,9 @@ export class GameRenderer {
     const expr = f.expression || 'idle';
     const swing = f.state === 'run' ? Math.sin(t * 14) * 7 : 0;
 
-    if (f.charId === 'deepseek') this.drawChibiDeepSeek(ctx, t, expr, swing, f);
+    if (useRig) {
+      drawRiggedCharacter(ctx, this.rigs, f.charId, f, t);
+    } else if (f.charId === 'deepseek') this.drawChibiDeepSeek(ctx, t, expr, swing, f);
     else if (f.charId === 'gemini') this.drawChibiGemini(ctx, t, expr, swing, f);
     else if (f.charId === 'chatgpt') this.drawChibiChatGPT(ctx, t, expr, swing, f);
     else if (f.charId === 'gojo') this.drawChibiGojo(ctx, t, expr, swing, f);

@@ -818,6 +818,16 @@ input[type='text']:focus {
   letter-spacing: 2px;
   margin-bottom: 12px;
 }
+.result-tag.is-win {
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid #10b981;
+  color: #6ee7b7;
+}
+.result-tag.is-lose {
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid #ef4444;
+  color: #fca5a5;
+}
 .result-portrait {
   width: 130px;
   height: 130px;
